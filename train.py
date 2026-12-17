@@ -645,6 +645,102 @@ def evaluate(
     model.train()
 
 
+def evaluate_difix_benchmark(
+    config: SimpleNamespace,
+    accelerator: Accelerator,
+    model: torch.nn.Module,
+    encoder: torch.nn.Module,
+    flow: PixelDiffusion,
+    step: int,
+    *,
+    lpips_model=None,
+    tb_writer=None,
+    tb_step: int | None = None,
+) -> dict | None:
+    """Distributed official-protocol DiFix masked benchmark hook (distinct from evaluate())."""
+    dcfg = getattr(config, "difix_eval", None)
+    if not (isinstance(dcfg, dict) and dcfg.get("enabled", False)):
+        return None
+    eval_steps = int(dcfg.get("eval_steps", 5000) or 0)
+    if eval_steps <= 0 or step % eval_steps != 0:
+        return None
+    from pixelfixer.eval_difix import (
+        DEFAULT_DL3DV_DIR,
+        DEFAULT_RECON_RESULTS_DIR,
+        DEFAULT_REMAP_PATH,
+        DEFAULT_SCENE_LIST,
+        DEFAULT_TRAIN_IDS_DIR,
+        DEFAULT_VISIBILITY_MASKS_DIR,
+        evaluate_difix_distributed,
+    )
+    from pixelfixer.geometry import normalize_canvas_hw
+
+    canvas_hw = normalize_canvas_hw(config.resolution)
+    autocast_dtype = (
+        torch.bfloat16
+        if (config.mixed_precision == "bf16" and accelerator.device.type == "cuda")
+        else torch.float32
+    )
+    save_predictions = bool(dcfg.get("save_final_predictions", False)) and step >= int(
+        config.max_steps
+    )
+    res = evaluate_difix_distributed(
+        model,
+        encoder,
+        flow,
+        lpips_model,
+        canvas_hw=canvas_hw,
+        preprocess_mode=str(getattr(config, "preprocess_mode", "resize")),
+        encoder_layers=config.encoder_layers,
+        encoder_input_size=config.encoder_input_size,
+        n_steps=int(dcfg.get("infer_steps", 10)),
+        batch_size=int(dcfg.get("batch_size", 8)),
+        device=accelerator.device,
+        autocast_dtype=autocast_dtype,
+        rank=accelerator.process_index,
+        world_size=accelerator.num_processes,
+        seed=int(dcfg.get("seed", 42)),
+        output_root=Path(config.output_dir) / "difix_eval",
+        step=step,
+        save_predictions=save_predictions,
+        scene_list=dcfg.get("scene_list", DEFAULT_SCENE_LIST),
+        remap_path=dcfg.get("remap", DEFAULT_REMAP_PATH),
+        train_ids_dir=dcfg.get("train_ids_dir", DEFAULT_TRAIN_IDS_DIR),
+        visibility_masks_dir=dcfg.get("visibility_masks_dir", DEFAULT_VISIBILITY_MASKS_DIR),
+        recon_results_dir=dcfg.get("recon_results_dir", DEFAULT_RECON_RESULTS_DIR),
+        dl3dv_dir=dcfg.get("dl3dv_dir", DEFAULT_DL3DV_DIR),
+    )
+    if accelerator.is_main_process and tb_writer is not None and res is not None:
+        log_step = step if tb_step is None else tb_step
+        for key in ("psnr", "ssim", "lpips"):
+            if res.get(key) is not None:
+                tb_writer.add_scalar(f"val_difix/{key}", float(res[key]), log_step)
+        delta = res.get("delta_vs_previous")
+        if delta:
+            for key in ("psnr", "ssim", "lpips"):
+                if delta.get(key) is not None:
+                    tb_writer.add_scalar(
+                        f"val_difix/delta_{key}", float(delta[key]), log_step
+                    )
+        scene_mean = res.get("scene_mean") or {}
+        for key in ("psnr", "ssim", "lpips"):
+            if scene_mean.get(key) is not None:
+                tb_writer.add_scalar(
+                    f"val_difix/scene_mean_{key}", float(scene_mean[key]), log_step
+                )
+        tb_writer.flush()
+    if accelerator.is_main_process and res is not None and config.report_to:
+        accumulator_logs = {
+            "difix/psnr": res.get("psnr"),
+            "difix/ssim": res.get("ssim"),
+            "difix/lpips": res.get("lpips"),
+        }
+        accelerator.log(
+            {k: v for k, v in accumulator_logs.items() if v is not None}, step=step
+        )
+    return res
+
+
 def main() -> None:
     config = load_config(parse_args())
     output_dir = Path(config.output_dir)
@@ -668,6 +764,8 @@ def main() -> None:
         raise ValueError("global_batch_size must be divisible by the number of processes")
     data_source = getattr(config, "data_source", "jsonl")
     use_node_oss_stream = data_source == "sparserecon_oss_stream"
+    use_node_dl3dv_stream = data_source == "dl3dv_h5_stream"
+    use_node_stream = use_node_oss_stream or use_node_dl3dv_stream
     dataset = None
     collate_fn = None
     if data_source == "jsonl":
@@ -711,14 +809,14 @@ def main() -> None:
             world_size=accelerator.num_processes,
         )
         collate_fn = collate_pixelfixer
-    elif use_node_oss_stream:
+    elif use_node_oss_stream or use_node_dl3dv_stream:
         pass
     else:
         raise ValueError(f"Unsupported data_source: {data_source!r}")
 
-    is_iterable = use_node_oss_stream or isinstance(dataset, IterableDataset)
+    is_iterable = use_node_stream or isinstance(dataset, IterableDataset)
     dataloader = None
-    if not use_node_oss_stream:
+    if not use_node_stream:
         dataloader = DataLoader(
             dataset,
             batch_size=local_batch_size,
@@ -766,12 +864,17 @@ def main() -> None:
         )
     lpips_model = None
     gt5_cfg = getattr(config, "gt5_eval", None)
-    if isinstance(gt5_cfg, dict) and gt5_cfg.get("enabled", False):
+    difix_cfg = getattr(config, "difix_eval", None)
+    difix_enabled = isinstance(difix_cfg, dict) and bool(difix_cfg.get("enabled", False))
+    if (isinstance(gt5_cfg, dict) and gt5_cfg.get("enabled", False)) or difix_enabled:
         from pixelfixer.metrics import DEFAULT_LPIPS_WEIGHTS_DIR, OfflineAlexLPIPS
 
-        lpips_model = OfflineAlexLPIPS(
-            gt5_cfg.get("lpips_weights_dir", DEFAULT_LPIPS_WEIGHTS_DIR)
-        ).to(accelerator.device)
+        lpips_weights_dir = DEFAULT_LPIPS_WEIGHTS_DIR
+        if isinstance(gt5_cfg, dict) and gt5_cfg.get("enabled", False):
+            lpips_weights_dir = gt5_cfg.get("lpips_weights_dir", DEFAULT_LPIPS_WEIGHTS_DIR)
+        elif difix_enabled:
+            lpips_weights_dir = difix_cfg.get("lpips_weights_dir", DEFAULT_LPIPS_WEIGHTS_DIR)
+        lpips_model = OfflineAlexLPIPS(lpips_weights_dir).to(accelerator.device)
     accelerator.register_for_checkpointing(ema)
     # Note: do NOT pass step-based LR schedulers into accelerator.prepare();
     # AcceleratedScheduler steps `num_processes` times per call by default.
@@ -872,6 +975,39 @@ def main() -> None:
             frames_per_scene=int(getattr(config, "frames_per_scene", 16)),
             train_view_keep_prob=float(getattr(config, "train_view_keep_prob", 0.05)),
             use_carmask=bool(getattr(config, "use_carmask", True)),
+            seed=config.seed,
+            max_steps=remaining_batches,
+        )
+    elif use_node_dl3dv_stream:
+        from pixelfixer.dl3dv_stream import NodeDL3DVDataLoader
+
+        remaining_batches = max(0, config.max_steps - step) * int(config.gradient_accumulation_steps)
+        dataloader = NodeDL3DVDataLoader(
+            accelerator=accelerator,
+            local_batch_size=local_batch_size,
+            resolution=config.resolution,
+            preprocess_mode=getattr(config, "preprocess_mode", "resize"),
+            hflip_prob=float(getattr(config, "hflip_prob", 0.5)),
+            split="train",
+            cache_root=getattr(config, "dl3dv_cache_root", "/tmp/pixelfixer_dl3dv_cache"),
+            inventory_path=getattr(
+                config, "dl3dv_inventory_path", "assets/dl3dv_oss_inventory.json"
+            ),
+            split_path=getattr(
+                config,
+                "dl3dv_split_path",
+                "assets/dl3dv_trainval_test_split_1000scenes.json",
+            ),
+            difix_scenes_path=getattr(
+                config,
+                "dl3dv_difix_scenes_path",
+                "assets/dl3dv_benchmark_difix_test_scenes.txt",
+            ),
+            level_weights=getattr(config, "dl3dv_level_weights", None),
+            pool_size=int(getattr(config, "dl3dv_pool_size", 2048)),
+            min_ready_pairs=int(getattr(config, "dl3dv_min_ready_pairs", 256)),
+            num_worker_procs=int(getattr(config, "dl3dv_worker_procs", 24)),
+            frames_per_window=int(getattr(config, "dl3dv_frames_per_window", 8)),
             seed=config.seed,
             max_steps=remaining_batches,
         )
@@ -1152,6 +1288,25 @@ def main() -> None:
                         step,
                         lpips_model=lpips_model,
                         best_state=best_state,
+                        tb_writer=tb_writer,
+                        tb_step=tb_step,
+                    )
+                    accelerator.wait_for_everyone()
+                difix_cfg_loop = getattr(config, "difix_eval", None)
+                if (
+                    isinstance(difix_cfg_loop, dict)
+                    and difix_cfg_loop.get("enabled", False)
+                    and int(difix_cfg_loop.get("eval_steps", 5000) or 0) > 0
+                    and step % int(difix_cfg_loop.get("eval_steps", 5000)) == 0
+                ):
+                    evaluate_difix_benchmark(
+                        config,
+                        accelerator,
+                        ema,
+                        encoder,
+                        flow,
+                        step,
+                        lpips_model=lpips_model,
                         tb_writer=tb_writer,
                         tb_step=tb_step,
                     )

@@ -8,6 +8,7 @@ __pycache__/
 outputs/
 data/
 .fuyao-train/
+.ucp-train/
 *.log
 *.pid
 *.bin

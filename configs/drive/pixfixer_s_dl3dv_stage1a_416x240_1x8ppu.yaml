@@ -1,0 +1,68 @@
+base_config: configs/drive/pixfixer_s_stage1a_416x240_1x8a100.yaml
+
+# Phase 1A: DL3DV local-HDF5 streaming Stage 1 formatting (416x240) from scratch
+# 1x8 PPU DDP, bf16, global batch 64 (8 per rank)
+data_source: dl3dv_h5_stream
+preprocess_mode: resize
+use_carmask: false
+hflip_prob: 0.5
+level_weights: [0.25, 0.25, 0.25, 0.25]
+dl3dv_level_weights: [0.25, 0.25, 0.25, 0.25]
+dl3dv_cache_root: /tmp/pixelfixer_dl3dv_cache
+dl3dv_inventory_path: assets/dl3dv_oss_inventory.json
+dl3dv_split_path: assets/dl3dv_trainval_test_split_1000scenes.json
+dl3dv_difix_scenes_path: assets/dl3dv_benchmark_difix_test_scenes.txt
+dl3dv_pool_size: 2048
+dl3dv_min_ready_pairs: 256
+dl3dv_worker_procs: 32
+dl3dv_frames_per_window: 16
+
+# Persistent output on shared NAS (overridable via --output-dir)
+output_dir: /workspace/group_share/adc-sim/users/liz78/pixelfixer_runs/pixfixer-s-dl3dv/phase1a_416x240
+pretrained:
+
+# Runtime (1x8 PPU DDP, bf16)
+seed: 42
+global_batch_size: 64
+gradient_accumulation_steps: 1
+mixed_precision: bf16
+max_steps: 5000
+checkpoint_steps: 5000
+max_checkpoints_to_keep: 3
+eval_steps: 0
+eval_sampling_steps: 10
+log_every: 20
+tensorboard_enabled: true
+tensorboard_step_offset: 0
+resume: latest
+
+# 1/2 resolution canvas + PI-RoPE base grid (30 x 52 patches)
+resolution: [240, 416]
+rope_base_resolution: [240, 416]
+
+# Optimizer & Schedule (3e-4 -> ~1e-4 cosine)
+learning_rate: 3.0e-4
+lr_scheduler: cosine
+min_lr_ratio: 0.3333
+warmup_steps: 500
+ema_decay: 0.999
+ema_warmup: true
+
+# Legacy GT5 evaluator disabled; use official-protocol DiFix benchmark instead
+gt5_eval:
+  enabled: false
+
+difix_eval:
+  enabled: true
+  eval_steps: 5000
+  infer_steps: 10
+  batch_size: 8
+  seed: 42
+  scene_list: assets/dl3dv_benchmark_difix_test_scenes.txt
+  remap: assets/dl3dv_difix_frame_remap.json
+  train_ids_dir: /workspace/group_share/adc-sim/users/liz78/checkpoints/ArtiFixer/eval-assets/dl3dv_difix/train_ids
+  visibility_masks_dir: /workspace/group_share/adc-sim/users/liz78/checkpoints/ArtiFixer/eval-assets/dl3dv_difix/visibility_masks
+  recon_results_dir: /workspace/group_share/adc-sim/users/liz78/artifixer_difix_work_v1/results
+  dl3dv_dir: /workspace/group_share/adc-sim/users/liz78/checkpoints/DL3DV-ALL-960P
+  lpips_weights_dir: /workspace/group_share/adc-sim/users/liz78/drivefixer_runs/evaluation/unified_v1_s3700_20261211/metric-weights
+  save_final_predictions: true
