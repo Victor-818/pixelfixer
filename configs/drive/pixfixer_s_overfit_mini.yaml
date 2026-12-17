@@ -1,0 +1,16 @@
+base_config: configs/drive/pixfixer_s_letterbox_nas_smoke.yaml
+manifests:
+  - data/overfit_mini/mini4.jsonl
+val_manifest: data/overfit_mini/mini4_val.jsonl
+val_max_samples: 4
+hflip_prob: 0.0
+output_dir: outputs/pixfixer_s_overfit_mini
+global_batch_size: 4
+num_workers: 2
+max_steps: 500
+checkpoint_steps: 500
+eval_steps: 100
+eval_sampling_steps: 4
+learning_rate: 3.0e-4
+warmup_steps: 20
+ema_decay: 0.95

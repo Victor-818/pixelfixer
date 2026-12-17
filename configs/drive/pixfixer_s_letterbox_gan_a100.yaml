@@ -1,0 +1,19 @@
+base_config: configs/drive/pixfixer_s_letterbox_oss_a100.yaml
+
+# Stage 2: One-step DINO-GAN distillation from Stage 1 EMA checkpoint
+output_dir: /workspace/group_share/adc-sim/users/liz78/pixelfixer_runs/pixfixer_s_letterbox_stage2_gan
+max_steps: 50000
+checkpoint_steps: 2500
+eval_steps: 2500
+eval_sampling_steps: 1
+warmup_steps: 200
+
+use_dino_gan: true
+dino_gan_loss_weight: 0.5
+dino_gan_learning_rate: 1.0e-4
+dino_gan_real_label: 0.8
+dino_gan_hidden_ratio: 0.25
+dino_gan_max_hidden: 128
+
+# One-step distillation fixed timestep
+fixed_train_t: 1.0

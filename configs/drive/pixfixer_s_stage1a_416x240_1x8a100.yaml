@@ -1,0 +1,98 @@
+base_config: configs/train.yaml
+
+# Phase 1A: 1/2 resolution (416x240) warmup on frozen 957-scene SparseRecon OSS
+# Uses NVFixer-style decoded /dev/shm ring buffer + async CUDA copy_stream prefetch
+data_source: sparserecon_oss_stream
+oss_split: train
+preprocess_mode: resize
+index_path: assets/sparserecon-index.json
+index_sha256: 3381c118bd222f9d5bbd373d326c84f1deace27fcb158017b14c1ac0434d6a2b
+gt25_path: assets/gt25_test.txt
+gt25_sha256: a4420d3a2d674f96c370a32d30415c4b0665dc85eb37b6c0b8506108d56f4cdd
+gt5_path: assets/gt5_test.txt
+oss_meta_cache_dir: /tmp/pixelfixer_meta_cache
+oss_pool_size: 16384
+oss_min_ready_pairs: 1024
+oss_worker_procs: 16
+oss_threads_per_proc: 2
+oss_allow_reuse: true
+oss_verify_sha256: true
+level_weights: [0.4, 0.4, 0.2]
+frames_per_scene: 16
+train_view_keep_prob: 0.05
+use_carmask: true
+hflip_prob: 0.5
+
+# Persistent output on shared NAS
+output_dir: /workspace/group_share/adc-sim/users/liz78/pixelfixer_runs/stage1_v1/phase1a_416x240
+
+# Runtime (1x8 A100 80GB DDP, bf16)
+seed: 42
+global_batch_size: 256
+gradient_accumulation_steps: 1
+num_workers: 4
+mixed_precision: bf16
+max_steps: 25000
+checkpoint_steps: 5000
+max_checkpoints_to_keep: 3
+eval_steps: 1000
+eval_sampling_steps: 10
+log_every: 20
+tensorboard_enabled: true
+tensorboard_step_offset: 0
+save_first_batch: true
+resume: latest
+pretrained:
+
+# 1/2 resolution canvas + PI-RoPE base grid (30 x 52 patches)
+resolution: [240, 416]
+rope_base_resolution: [240, 416]
+patch_size: 8
+bottleneck_dim: 768
+
+# Lightest Pixel DiT-S (31.65M DiT + 22.06M frozen DINOv2-S)
+hidden_size: 384
+depth: 12
+num_heads: 6
+mlp_ratio: 4
+encoder_dim_ratio: 3
+use_qknorm: true
+use_swiglu: true
+use_rope: true
+use_rmsnorm: true
+
+# Offline frozen DINOv2-S
+encoder_type: dinov2s
+encoder_dim: 384
+encoder_input_size: 448
+encoder_layers: [1, 2, 4, 6, 8, 10]
+dinov2_repository: /workspace/group_share/adc-sim/users/liz78/checkpoints/dinov2/dinov2
+dinov2_checkpoint: /workspace/group_share/adc-sim/users/liz78/checkpoints/dinov2/dinov2_vits14_pretrain.pth
+
+# Adaptive layer router + hierarchical supervision
+use_dino_layer_router: true
+dino_layer_router_loss_weight: 0.5
+use_hierar_loss: true
+dino_hierar_loss_weight: 0.5
+dino_hierar_loss_type: cosine
+use_lq_degradation_token: true
+
+# Optimizer & Schedule (3e-4 -> 1e-4 cosine)
+learning_rate: 3.0e-4
+lr_scheduler: cosine
+min_lr_ratio: 0.3333
+warmup_steps: 1000
+weight_decay: 0.01
+ema_decay: 0.999
+ema_warmup: true
+
+# Every 1,000 steps: 8-GPU distributed full 4,235-frame GT5 evaluation (10-step, PSNR + SSIM + LPIPS)
+gt5_eval:
+  enabled: true
+  infer_steps: 10
+  batch_size: 32
+  render_root: /tmp/pixelfixer_gt5_cache/render
+  gt_root: /tmp/pixelfixer_gt5_cache/gt
+  gt5_path: assets/gt5_test.txt
+  lpips_weights_dir: /workspace/group_share/adc-sim/users/liz78/drivefixer_runs/evaluation/unified_v1_s3700_20261211/metric-weights
+  seed: 42

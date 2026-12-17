@@ -1,0 +1,18 @@
+base_config: configs/drive/pixfixer_s_overfit_resize_3k.yaml
+
+output_dir: outputs/pixfixer_s_overfit_resize_3k_gan
+max_steps: 500
+checkpoint_steps: 500
+eval_steps: 250
+eval_sampling_steps: 1
+learning_rate: 1.0e-4
+warmup_steps: 20
+ema_decay: 0.95
+
+use_dino_gan: true
+dino_gan_loss_weight: 0.5
+dino_gan_learning_rate: 1.0e-4
+dino_gan_real_label: 0.8
+dino_gan_hidden_ratio: 0.25
+dino_gan_max_hidden: 128
+fixed_train_t: 1.0

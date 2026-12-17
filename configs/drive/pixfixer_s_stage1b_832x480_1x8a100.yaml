@@ -1,0 +1,40 @@
+base_config: configs/drive/pixfixer_s_stage1a_416x240_1x8a100.yaml
+
+# Phase 1B: Full resolution (832x480) refinement via PI-RoPE initialized from Phase 1A EMA
+output_dir: /workspace/group_share/adc-sim/users/liz78/pixelfixer_runs/stage1_v1/phase1b_832x480
+
+# Full canvas 832x480 keeping PI-RoPE base grid [240, 416] (30x52) for zero-shock transfer
+resolution: [480, 832]
+rope_base_resolution: [240, 416]
+
+# Runtime (1x8 A100 80GB DDP, bf16)
+global_batch_size: 128
+oss_pool_size: 8192
+oss_min_ready_pairs: 512
+max_steps: 75000
+checkpoint_steps: 5000
+max_checkpoints_to_keep: 3
+eval_steps: 1000
+eval_sampling_steps: 10
+log_every: 20
+tensorboard_enabled: true
+tensorboard_step_offset: 25000
+resume: latest
+
+# Optimizer & Schedule (PixRestore / DiT constant 1.0e-4 + 500-step warmup + EMA 0.9995)
+learning_rate: 1.0e-4
+lr_scheduler: constant_with_warmup
+min_lr_ratio: 1.0
+warmup_steps: 500
+ema_decay: 0.9995
+ema_warmup: false
+
+gt5_eval:
+  enabled: true
+  infer_steps: 10
+  batch_size: 16
+  render_root: /tmp/pixelfixer_gt5_cache/render
+  gt_root: /tmp/pixelfixer_gt5_cache/gt
+  gt5_path: assets/gt5_test.txt
+  lpips_weights_dir: /workspace/group_share/adc-sim/users/liz78/drivefixer_runs/evaluation/unified_v1_s3700_20261211/metric-weights
+  seed: 42

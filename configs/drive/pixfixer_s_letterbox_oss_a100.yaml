@@ -1,0 +1,72 @@
+base_config: configs/train.yaml
+
+# Full frozen 957-scene SparseRecon OSS training split (strictly excludes GT25 & 18 dev scenes)
+data_source: sparserecon_oss
+oss_split: train
+preprocess_mode: letterbox
+index_path: assets/sparserecon-index.json
+index_sha256: 3381c118bd222f9d5bbd373d326c84f1deace27fcb158017b14c1ac0434d6a2b
+gt25_path: assets/gt25_test.txt
+gt25_sha256: a4420d3a2d674f96c370a32d30415c4b0665dc85eb37b6c0b8506108d56f4cdd
+gt5_path: assets/gt5_test.txt
+oss_cache_dir: /tmp/pixelfixer_oss_cache
+oss_cache_gib: 192
+oss_reserve_gib: 24
+frames_per_scene: 12
+train_view_keep_prob: 0.05
+use_carmask: true
+hflip_prob: 0.5
+
+# Persistent output on shared NAS
+output_dir: /workspace/group_share/adc-sim/users/liz78/pixelfixer_runs/pixfixer_s_letterbox_stage1
+
+# Runtime (1x8 A100 target)
+seed: 42
+global_batch_size: 64
+gradient_accumulation_steps: 1
+num_workers: 4
+mixed_precision: bf16
+max_steps: 200000
+checkpoint_steps: 5000
+eval_steps: 5000
+eval_sampling_steps: 4
+save_first_batch: true
+resume: latest
+pretrained:
+
+# Unified single-camera letterbox canvas (832x480)
+resolution: [480, 832]
+patch_size: 8
+bottleneck_dim: 768
+
+# Lightest Pixel DiT-S (~50M, trained from scratch)
+hidden_size: 384
+depth: 12
+num_heads: 6
+mlp_ratio: 4
+encoder_dim_ratio: 3
+use_qknorm: true
+use_swiglu: true
+use_rope: true
+use_rmsnorm: true
+
+# Offline frozen DINOv2-S
+encoder_type: dinov2s
+encoder_dim: 384
+encoder_input_size: 448
+encoder_layers: [1, 2, 4, 6, 8, 10]
+dinov2_repository: /workspace/group_share/adc-sim/users/liz78/checkpoints/dinov2/dinov2
+dinov2_checkpoint: /workspace/group_share/adc-sim/users/liz78/checkpoints/dinov2/dinov2_vits14_pretrain.pth
+
+# Adaptive layer router + hierarchical supervision
+use_dino_layer_router: true
+dino_layer_router_loss_weight: 0.5
+use_hierar_loss: true
+dino_hierar_loss_weight: 0.5
+dino_hierar_loss_type: cosine
+use_lq_degradation_token: true
+
+# Optimizer
+learning_rate: 1.0e-4
+warmup_steps: 500
+ema_decay: 0.9999
