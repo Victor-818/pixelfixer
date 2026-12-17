@@ -3,7 +3,7 @@
 当前工作区已直接位于远程主机 `ppu-daily`（主机名 `liz78-run-daily`）上，无需再执行 `ssh ppu-daily`，可直接在当前目录查看代码、修改文件和运行测试。
 
 - 项目根目录：`/workspace/liz78@xiaopeng.com/project/pixelfixer`（工作区 `/root/workspace/liz78@xiaopeng.com/project/pixelfixer` 与其指向同一目录）
-- 当前目录是本地 git 仓库（`main` 分支，已重新初始化，暂无远端 `origin`）。
+- 当前目录是 git 仓库（`main` 分支跟踪 `origin/main`，远端为 `https://github.com/Victor-818/pixelfixer.git`，已推送初始提交）。
 - 跑 PPU/CUDA 代码前需：`source /usr/local/PPU_SDK/envsetup.sh cuda && export PPU_HOME=/usr/local/PPU_SDK XFORMERS_DISABLED=1`；Python 为 `/opt/ac2/bin/python3`，Fuyao CLI 为 `/opt/ac2/bin/fuyao`。
 
 ## 开发约束
